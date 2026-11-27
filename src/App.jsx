@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { Plus, Trash2, Coffee, Settings, ShoppingBag, Check, ChevronLeft, Snowflake, Flame, Bell, BellOff, Lock, LogOut, X, Inbox, Leaf, Sparkles } from 'lucide-react';
-import { onSnapshot, setDoc, addDoc, updateDoc, collection, query, where, orderBy, doc, serverTimestamp, increment } from 'firebase/firestore';
+import { Plus, Trash2, Coffee, Settings, ShoppingBag, Check, ChevronLeft, Snowflake, Flame, Bell, BellOff, Lock, LogOut, X, Inbox, Leaf, Sparkles, DoorClosed, DoorOpen, Trophy, Crown, Gamepad2, RotateCcw, Thermometer } from 'lucide-react';
+import { onSnapshot, setDoc, addDoc, updateDoc, collection, query, where, orderBy, doc, serverTimestamp, increment, runTransaction } from 'firebase/firestore';
 import { MENU_DOC, db } from './firebase';
 import { pushSupported, checkSubscribed, subscribeToPush, unsubscribeFromPush, notifyOrder } from './push';
 import { ADMIN_PASSWORD, THEME_NAME } from './config';
@@ -122,6 +122,7 @@ export default function App() {
   const [askingName, setAskingName] = useState(false);
   const [decaf, setDecaf] = useState(false);
   const [whip, setWhip] = useState(null); // featured drinks only: true / false / null (unanswered)
+  const [shopClosed, setShopClosed] = useState(null); // null until first snapshot
 
   // Match the browser chrome / iOS status-bar area to the active theme so the
   // top of the screen doesn't show a mismatched bar (index.html hardcodes the
@@ -160,6 +161,12 @@ export default function App() {
     );
     return unsub;
   }, []);
+
+  useEffect(() => onSnapshot(
+    SHOP_DOC,
+    (snap) => setShopClosed(snap.exists() ? !!snap.data().closed : false),
+    (err) => { console.error('shop listen failed', err); setShopClosed(false); }
+  ), []);
 
   const saveMenu = async (next) => {
     setAddons(next);
@@ -524,12 +531,14 @@ export default function App() {
       </header>
 
       <div style={{ position: 'relative', zIndex: 1, flex: 1, display: 'flex', flexDirection: 'column' }}>
-        {loading ? (
+        {loading || shopClosed === null ? (
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '128px 0', color: COLORS.copperDark }}>
             <div style={{ fontFamily: THEME.monoFont, fontSize: 11, letterSpacing: '0.2em' }}>
               {THEME.brewingLabel}
             </div>
           </div>
+        ) : view === 'order' && shopClosed ? (
+          <ClosedView />
         ) : view === 'order' ? (
           <OrderView {...{ temp, setTemp, base, setBase, addons, selected, setSelected, toggleSelected, sweetness, setSweetness, baseObj, decaf, setDecaf, whip, setWhip, requestPlaceOrder, submitOrder, askingName, setAskingName, orderPlaced }} />
         ) : (
@@ -1768,6 +1777,706 @@ function OpenOrders() {
   );
 }
 
+// ============================================================
+// Closed sign + "make it yourself" barista game
+// Shop state and high scores both live under stats/* so the existing
+// Firestore rules already cover them.
+// ============================================================
+
+const SHOP_DOC = doc(db, 'stats', 'shop');
+const SCORES_DOC = doc(db, 'stats', 'highscores');
+const MAX_SCORES = 10;
+const PLAYER_NAME_KEY = 'caffe-player-name';
+
+const CLOSED_QUIPS = [
+  "The espresso machine is in therapy. It's been through a lot.",
+  'The barista is horizontal and unavailable for comment.',
+  'Our beans are on strike. Their demands are unreasonable.',
+  "Closed for emotional reasons. Mostly the barista's.",
+  'We ran out of coffee. And patience. Mostly coffee.',
+  "The milk frother became sentient. We're in negotiations.",
+  'The barista went to find themselves. Found a nap instead.',
+  'Even the portafilter needs a day off.',
+];
+
+const GAME_ROUNDS = 5;
+const ROUND_MULT = (r) => 1 + (r - 1) * 0.25;
+const MAX_TOTAL = Array.from({ length: GAME_ROUNDS }, (_, i) => 300 * ROUND_MULT(i + 1)).reduce((a, b) => a + b, 0);
+
+const GAME_STAGES = [
+  { id: 'grind', label: 'Grind the beans', hint: "Tap when the needle's in the zone." },
+  { id: 'pull', label: 'Pull the shot', hint: 'Hold to pour. Let go at the line.' },
+  { id: 'steam', label: 'Steam the milk', hint: 'Hold to heat. Let go at 150°. It coasts a little.' },
+];
+
+const STAGE_LINES = {
+  grind: {
+    perfect: ['Chef’s kiss. The beans thank you.', 'Uniform. Gorgeous. Suspiciously competent.'],
+    good: ['Respectable grind. Your mother would be mildly proud.', 'Solid. Not inspiring, but solid.'],
+    meh: ['Inconsistent grind. Like your sleep schedule.', 'Half dust, half gravel. A grind with commitment issues.'],
+    bad: ['That’s not a grind, that’s gravel. Building a driveway?', 'You turned the beans into a fine powder of regret.', 'My blender has better instincts and it’s unplugged.'],
+  },
+  pull: {
+    perfect: ['A shot so clean it should be illegal.', 'Right on the line. Who taught you that? Not us.'],
+    good: ['Close enough. Nobody’s measuring. (I am.)', 'Decent pour. The crema is cautiously optimistic.'],
+    meh: ['That’s a cup of wishful thinking.', 'You aimed for the line and hit the general neighborhood.'],
+    bad: ['That’s a sip, not a shot. Are you rationing?', 'I’ve seen puddles with better extraction.', 'Did you pour that with your eyes closed? Be honest.'],
+    fail: ['You overflowed it. The counter is now espresso. You owe me a towel.', 'Spilled. Congrats, you watered the floor.'],
+  },
+  steam: {
+    perfect: ['Silky microfoam. I’m weeping a little.', 'Perfect temp. The milk feels seen.'],
+    good: ['Warm and pleasant. Like a mediocre hug.', 'Good milk. Not great milk. Good milk.'],
+    meh: ['Lukewarm. The milk is disappointed, not angry.', 'That temperature says “I gave up halfway.”'],
+    bad: ['Cold milk. Did you steam it with a sigh?', 'That milk is somehow both burnt and sad.', 'You call that steamed? The milk is still asleep.'],
+    fail: ['You boiled it. The milk has filed a formal complaint.', 'Scalded. That cow died for nothing.'],
+  },
+};
+
+const VERDICTS = [
+  { min: 0.85, title: ['Certified ', 'barista', '.'], line: 'Fine. You can have a job. It’s unpaid.' },
+  { min: 0.65, title: ['Not ', 'terrible', '.'], line: 'You could work an airport coffee kiosk. At 4am. Alone.' },
+  { min: 0.45, title: ['Aggressively ', 'mid', '.'], line: 'Gas-station coffee energy. Hot, technically.' },
+  { min: 0.25, title: ['A crime against ', 'beans', '.'], line: 'Somewhere in Colombia, a farmer just felt a chill.' },
+  { min: 0, title: ['Please ', 'stop', '.'], line: 'Never touch an espresso machine again. Or a kettle. Or water.' },
+];
+
+const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+const clamp01 = (v) => Math.max(0, Math.min(1, v));
+const stageTier = (score) => (score >= 90 ? 'perfect' : score >= 70 ? 'good' : score >= 40 ? 'meh' : 'bad');
+
+const COFFEE = '#4a2a17';
+const CREMA = '#c98b4b';
+const MILK_HOT = '#e0703a';
+
+function ClosedView() {
+  const [shopNote, setShopNote] = useState('');
+  const [playing, setPlaying] = useState(false);
+  const [quip] = useState(() => pick(CLOSED_QUIPS));
+
+  useEffect(() => onSnapshot(
+    SHOP_DOC,
+    (snap) => setShopNote(snap.exists() ? (snap.data().note || '') : ''),
+    (err) => console.error('shop listen failed', err)
+  ), []);
+
+  if (playing) return <BaristaGame onExit={() => setPlaying(false)} />;
+
+  return (
+    <div className="step-enter" style={{ padding: '32px 20px 48px', display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center' }}>
+      <div style={{
+        width: 72, height: 72, borderRadius: '50%',
+        background: COLORS.ctaBg,
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        marginBottom: 20,
+        animation: 'float 3s ease-in-out infinite',
+      }}>
+        <DoorClosed size={30} color={COLORS.ctaText} />
+      </div>
+      <div style={sectionLabelStyle}>— We're closed</div>
+      <h1 style={{ fontFamily: THEME.serifFont, fontSize: 38, fontWeight: 500, lineHeight: 1.05, letterSpacing: '-0.03em', margin: 0 }}>
+        Sorry, we're <em style={{ fontStyle: 'italic', color: COLORS.copperDark }}>closed</em>.
+      </h1>
+      <p style={{ fontSize: 15, opacity: 0.75, marginTop: 12, maxWidth: 300, lineHeight: 1.45 }}>{quip}</p>
+
+      {shopNote && (
+        <div style={{
+          marginTop: 20, padding: '12px 16px', borderRadius: 16, maxWidth: 320, width: '100%', boxSizing: 'border-box',
+          background: COLORS.selectedBg, color: COLORS.selectedText, border: `1px solid ${COLORS.copper}40`,
+        }}>
+          <div style={{ fontFamily: THEME.monoFont, fontSize: 9, letterSpacing: '0.2em', textTransform: 'uppercase', opacity: 0.7, marginBottom: 4 }}>
+            Note on the door
+          </div>
+          <div style={{ fontFamily: THEME.serifFont, fontSize: 16 }}>{shopNote}</div>
+        </div>
+      )}
+
+      <div style={{ width: '100%', maxWidth: 360, marginTop: 36, textAlign: 'left' }}>
+        <div style={sectionLabelStyle}>— While you wait</div>
+        <div style={{ padding: 18, borderRadius: 16, background: COLORS.cream, border: `1px solid ${COLORS.espresso}10`, marginBottom: 28 }}>
+          <div style={{ fontFamily: THEME.serifFont, fontSize: 24, fontWeight: 500, letterSpacing: '-0.03em', lineHeight: 1.1 }}>
+            Make it <em style={{ fontStyle: 'italic', color: COLORS.copperDark }}>yourself</em> then.
+          </div>
+          <p style={{ fontSize: 13, opacity: 0.7, marginTop: 6, marginBottom: 14 }}>
+            Five drinks. Grind, pull, steam. We'll be honest about how it went. Brutally.
+          </p>
+          <button
+            onClick={() => setPlaying(true)}
+            style={{
+              width: '100%', padding: '14px 0', borderRadius: 16, border: 'none',
+              display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
+              fontSize: 15, fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer',
+              background: COLORS.ctaBg, color: COLORS.ctaText,
+            }}
+          >
+            <Gamepad2 size={17} /> Play barista
+          </button>
+        </div>
+        <Scoreboard />
+      </div>
+    </div>
+  );
+}
+
+function BaristaGame({ onExit }) {
+  const [round, setRound] = useState(1);
+  const [stageIdx, setStageIdx] = useState(0);
+  const [result, setResult] = useState(null);
+  const [total, setTotal] = useState(0);
+  const [over, setOver] = useState(false);
+  const [gameId, setGameId] = useState(0);
+  const resultRef = useRef(null);
+
+  useEffect(() => {
+    if (result) resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [result]);
+
+  const stage = GAME_STAGES[stageIdx];
+
+  const onStageDone = (score, fail) => {
+    const s = Math.round(score);
+    const lines = STAGE_LINES[stage.id];
+    const line = fail && lines.fail ? pick(lines.fail) : pick(lines[stageTier(s)]);
+    const points = Math.round(s * ROUND_MULT(round));
+    setResult({ score: s, points, line, fail });
+    setTotal((t) => t + points);
+  };
+
+  const next = () => {
+    setResult(null);
+    window.scrollTo({ top: 0 });
+    if (stageIdx < GAME_STAGES.length - 1) setStageIdx(stageIdx + 1);
+    else if (round < GAME_ROUNDS) { setRound(round + 1); setStageIdx(0); }
+    else setOver(true);
+  };
+
+  const restart = () => {
+    setRound(1); setStageIdx(0); setResult(null); setTotal(0); setOver(false); setGameId((g) => g + 1);
+  };
+
+  if (over) return <GameOver key={gameId} total={total} onAgain={restart} onExit={onExit} />;
+
+  const StageComp = stage.id === 'grind' ? GrindStage : HoldStage;
+
+  return (
+    <div style={{ padding: '24px 20px 48px', userSelect: 'none', WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 }}>
+        <div style={{ fontFamily: THEME.monoFont, fontSize: 11, letterSpacing: '0.2em', color: COLORS.copperDark, textTransform: 'uppercase' }}>
+          Drink {round} / {GAME_ROUNDS}{round > 1 ? ` · ×${ROUND_MULT(round)}` : ''}
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div style={{ fontFamily: THEME.serifFont, fontSize: 22, fontWeight: 600, letterSpacing: '-0.02em' }}>{total.toLocaleString()}</div>
+          <button
+            onClick={onExit}
+            title="Quit"
+            style={{ width: 32, height: 32, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', background: COLORS.cream, color: COLORS.espressoLight, border: `1px solid ${COLORS.espresso}15`, cursor: 'pointer' }}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      </div>
+
+      <div key={`${gameId}-${round}-${stageIdx}`} className="step-enter">
+        <div style={sectionLabelStyle}>— 0{stageIdx + 1} · {stage.label}</div>
+        <p style={{ fontSize: 14, opacity: 0.7, marginTop: -4, marginBottom: 20 }}>{stage.hint}</p>
+        <StageComp kind={stage.id} round={round} onDone={onStageDone} />
+      </div>
+
+      {result && (
+        <div ref={resultRef} className="step-enter" style={{
+          marginTop: 20, padding: 18, borderRadius: 16, scrollMarginBottom: 24,
+          background: COLORS.selectedBg, color: COLORS.selectedText, border: `1px solid ${COLORS.copper}40`,
+        }}>
+          <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12 }}>
+            <div style={{ fontFamily: THEME.monoFont, fontSize: 10, letterSpacing: '0.2em', textTransform: 'uppercase', opacity: 0.7 }}>
+              {result.fail ? 'Disaster' : stageTier(result.score) === 'perfect' ? 'Perfect' : `${result.score}% accurate`}
+            </div>
+            <div style={{ fontFamily: THEME.serifFont, fontSize: 26, fontWeight: 700, letterSpacing: '-0.03em' }}>+{result.points}</div>
+          </div>
+          <div style={{ fontFamily: THEME.serifFont, fontSize: 18, lineHeight: 1.3, marginTop: 8 }}>{result.line}</div>
+          <button
+            onClick={next}
+            style={{
+              marginTop: 14, width: '100%', padding: '12px 0', borderRadius: 14, border: 'none',
+              fontSize: 14, fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer',
+              background: COLORS.copper, color: COLORS.ctaText,
+            }}
+          >
+            {stageIdx === GAME_STAGES.length - 1 && round === GAME_ROUNDS ? 'See the damage' : 'Next →'}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Needle sweeps back and forth; tap to stop it inside the zone.
+function GrindStage({ round, onDone }) {
+  const [pos, setPos] = useState(0);
+  const [stopped, setStopped] = useState(false);
+  const posRef = useRef(0);
+  const zone = useMemo(() => {
+    const w = Math.max(0.08, 0.22 - round * 0.025);
+    const c = w / 2 + 0.05 + Math.random() * (0.9 - w);
+    return { c, w };
+  }, [round]);
+
+  useEffect(() => {
+    if (stopped) return;
+    const speed = 0.8 + round * 0.3; // half-sweeps per second
+    const offset = Math.random() * 2;
+    const start = performance.now();
+    let raf;
+    const tick = (now) => {
+      const t = ((now - start) / 1000) * speed + offset;
+      const v = 1 - Math.abs((t % 2) - 1);
+      posRef.current = v;
+      setPos(v);
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [stopped, round]);
+
+  const stop = () => {
+    if (stopped) return;
+    setStopped(true);
+    const dist = Math.abs(posRef.current - zone.c);
+    onDone(100 * clamp01(1 - dist / (zone.w * 1.25)), false);
+  };
+
+  return (
+    <div>
+      <div style={{ position: 'relative', height: 64, borderRadius: 16, background: COLORS.cream, border: `1px solid ${COLORS.espresso}15`, overflow: 'hidden' }}>
+        <div style={{
+          position: 'absolute', top: 0, bottom: 0,
+          left: `${(zone.c - zone.w / 2) * 100}%`, width: `${zone.w * 100}%`,
+          background: `${COLORS.copper}55`, borderLeft: `2px solid ${COLORS.copper}`, borderRight: `2px solid ${COLORS.copper}`,
+        }} />
+        <div style={{
+          position: 'absolute', top: 6, bottom: 6, width: 4, borderRadius: 2,
+          left: `calc(${pos * 100}% - 2px)`,
+          background: COLORS.espresso,
+          boxShadow: `0 0 0 2px ${COLORS.paper}`,
+        }} />
+      </div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: THEME.monoFont, fontSize: 9, letterSpacing: '0.2em', textTransform: 'uppercase', opacity: 0.6, marginTop: 6 }}>
+        <span>Dust</span><span>Gravel</span>
+      </div>
+      <button
+        onClick={stop}
+        disabled={stopped}
+        style={{
+          marginTop: 20, width: '100%', padding: '22px 0', borderRadius: 18, border: 'none',
+          fontSize: 17, fontWeight: 600, fontFamily: 'inherit', touchAction: 'manipulation',
+          background: COLORS.ctaBg, color: COLORS.ctaText,
+          opacity: stopped ? 0.4 : 1, cursor: stopped ? 'default' : 'pointer',
+        }}
+      >
+        {stopped ? 'Ground.' : 'Grind!'}
+      </button>
+    </div>
+  );
+}
+
+// Hold-to-fill mechanic shared by the shot pull and the milk steam.
+function HoldStage({ kind, round, onDone }) {
+  const isPull = kind === 'pull';
+  const [value, setValue] = useState(isPull ? 0 : 70);
+  const [holding, setHolding] = useState(false);
+  const [done, setDone] = useState(false);
+  const valueRef = useRef(isPull ? 0 : 70);
+  const doneRef = useRef(false);
+  const holdingRef = useRef(false);
+  const heldFor = useRef(0);
+  const target = useMemo(() => (isPull ? 0.55 + Math.random() * 0.3 : 150), [isPull, round]);
+
+  const STEAM_MIN = 70;
+  const STEAM_MAX = 200;
+  const SCALD = 190;
+
+  const rate = () => isPull
+    ? 0.3 + round * 0.07
+    : (20 + round * 4) * (1 + heldFor.current * 0.9);
+
+  const finish = (fail) => {
+    if (doneRef.current) return;
+    doneRef.current = true;
+    holdingRef.current = false;
+    setDone(true);
+    setHolding(false);
+    let v = valueRef.current;
+    if (!isPull && !fail) {
+      v = v + rate() * 0.15; // carryover heat after you let go
+      valueRef.current = v;
+      setValue(v);
+    }
+    if (fail || (!isPull && v >= SCALD)) return onDone(0, true);
+    const score = isPull
+      ? 100 * clamp01(1 - Math.abs(v - target) / 0.15)
+      : 100 * clamp01(1 - Math.abs(v - target) / 35);
+    onDone(score, false);
+  };
+
+  useEffect(() => {
+    if (!holding) return;
+    let raf;
+    let last = performance.now();
+    const tick = (now) => {
+      const dt = (now - last) / 1000;
+      last = now;
+      heldFor.current += dt;
+      const v = valueRef.current + rate() * dt;
+      valueRef.current = v;
+      setValue(v);
+      if (isPull ? v >= 1 : v >= SCALD) { finish(true); return; }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [holding]);
+
+  const press = (e) => {
+    if (doneRef.current) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    holdingRef.current = true;
+    setHolding(true);
+  };
+  const release = () => { if (holdingRef.current) finish(false); };
+
+  return (
+    <div>
+      {isPull ? (
+        <div style={{ display: 'flex', justifyContent: 'center' }}>
+          <div style={{
+            position: 'relative', width: 150, height: 170,
+            borderRadius: '10px 10px 48px 48px',
+            border: `4px solid ${COLORS.espresso}`, borderTop: 'none',
+            background: COLORS.cream, overflow: 'hidden',
+          }}>
+            <div style={{
+              position: 'absolute', left: 0, right: 0, bottom: 0,
+              height: `${clamp01(value) * 100}%`,
+              background: `linear-gradient(to top, ${COFFEE} 0%, ${COFFEE} 82%, ${CREMA} 100%)`,
+            }} />
+            <div style={{
+              position: 'absolute', left: -4, right: -4, bottom: `${target * 100}%`,
+              borderTop: `2px dashed ${COLORS.copper}`,
+            }} />
+            <div style={{
+              position: 'absolute', right: 6, bottom: `calc(${target * 100}% + 4px)`,
+              fontFamily: THEME.monoFont, fontSize: 9, letterSpacing: '0.15em', color: COLORS.copperDark, textTransform: 'uppercase',
+            }}>Line</div>
+          </div>
+        </div>
+      ) : (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 24 }}>
+          <div style={{ position: 'relative', width: 40, height: 180, borderRadius: 20, background: COLORS.cream, border: `1px solid ${COLORS.espresso}20`, overflow: 'hidden' }}>
+            <div style={{
+              position: 'absolute', left: 0, right: 0,
+              bottom: `${((140 - STEAM_MIN) / (STEAM_MAX - STEAM_MIN)) * 100}%`,
+              height: `${(20 / (STEAM_MAX - STEAM_MIN)) * 100}%`,
+              background: `${COLORS.copper}55`, borderTop: `2px solid ${COLORS.copper}`, borderBottom: `2px solid ${COLORS.copper}`,
+            }} />
+            <div style={{
+              position: 'absolute', left: 10, right: 10, bottom: 4, borderRadius: 10,
+              height: `calc(${clamp01((value - STEAM_MIN) / (STEAM_MAX - STEAM_MIN)) * 100}% - 4px)`,
+              minHeight: 12,
+              background: value >= SCALD ? COLORS.danger : MILK_HOT,
+            }} />
+          </div>
+          <div>
+            <div style={{ fontFamily: THEME.serifFont, fontSize: 56, fontWeight: 600, letterSpacing: '-0.04em', lineHeight: 1, color: value >= SCALD ? COLORS.danger : COLORS.espresso }}>
+              {Math.round(value)}°
+            </div>
+            <div style={{ fontFamily: THEME.monoFont, fontSize: 10, letterSpacing: '0.2em', textTransform: 'uppercase', color: COLORS.copperDark, marginTop: 6 }}>
+              Target 140–160°
+            </div>
+          </div>
+        </div>
+      )}
+      <button
+        onPointerDown={press}
+        onPointerUp={release}
+        onPointerCancel={release}
+        onContextMenu={(e) => e.preventDefault()}
+        disabled={done}
+        style={{
+          marginTop: 24, width: '100%', padding: '22px 0', borderRadius: 18, border: 'none',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
+          fontSize: 17, fontWeight: 600, fontFamily: 'inherit', touchAction: 'none',
+          userSelect: 'none', WebkitUserSelect: 'none', WebkitTouchCallout: 'none',
+          background: holding ? COLORS.copper : COLORS.ctaBg, color: COLORS.ctaText,
+          opacity: done ? 0.4 : 1, cursor: done ? 'default' : 'pointer',
+        }}
+      >
+        {isPull ? <Coffee size={18} /> : <Thermometer size={18} />}
+        {done ? 'Done.' : holding ? (isPull ? 'Pouring…' : 'Steaming…') : 'Hold'}
+      </button>
+    </div>
+  );
+}
+
+function GameOver({ total, onAgain, onExit }) {
+  const [scores, setScores] = useState(null);
+  const [name, setName] = useState(() => {
+    try { return localStorage.getItem(PLAYER_NAME_KEY) || ''; } catch (e) { return ''; }
+  });
+  const [submitted, setSubmitted] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const pct = total / MAX_TOTAL;
+  const verdict = VERDICTS.find((v) => pct >= v.min);
+
+  useEffect(() => onSnapshot(
+    SCORES_DOC,
+    (snap) => setScores(snap.exists() ? (snap.data().scores || []) : []),
+    () => setScores([])
+  ), []);
+
+  const qualifies = scores !== null && (scores.length < MAX_SCORES || total > scores[scores.length - 1].score);
+
+  const submit = async () => {
+    const n = name.trim().slice(0, 16);
+    if (!n || busy) return;
+    setBusy(true);
+    const entry = { name: n, score: total, at: Date.now() };
+    try {
+      localStorage.setItem(PLAYER_NAME_KEY, n);
+    } catch (e) {}
+    try {
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(SCORES_DOC);
+        const list = snap.exists() ? (snap.data().scores || []) : [];
+        const next = [...list, entry].sort((a, b) => b.score - a.score || a.at - b.at).slice(0, MAX_SCORES);
+        tx.set(SCORES_DOC, { scores: next }, { merge: true });
+      });
+      setSubmitted(entry);
+    } catch (e) {
+      console.error('score save failed', e);
+      alert('Could not save your score.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="step-enter" style={{ padding: '32px 20px 48px' }}>
+      <div style={{ textAlign: 'center' }}>
+        <div style={sectionLabelStyle}>— Final score</div>
+        <div style={{ fontFamily: THEME.serifFont, fontSize: 64, fontWeight: 700, letterSpacing: '-0.04em', lineHeight: 1, animation: 'popIn 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) both' }}>
+          {total.toLocaleString()}
+        </div>
+        <div style={{ fontFamily: THEME.monoFont, fontSize: 10, letterSpacing: '0.2em', opacity: 0.6, marginTop: 6 }}>
+          OUT OF {MAX_TOTAL.toLocaleString()}
+        </div>
+        <h1 style={{ fontFamily: THEME.serifFont, fontSize: 32, fontWeight: 500, letterSpacing: '-0.03em', lineHeight: 1.05, margin: '24px 0 0' }}>
+          {verdict.title[0]}<em style={{ fontStyle: 'italic', color: COLORS.copperDark }}>{verdict.title[1]}</em>{verdict.title[2]}
+        </h1>
+        <p style={{ fontSize: 15, opacity: 0.75, marginTop: 10, lineHeight: 1.45 }}>{verdict.line}</p>
+      </div>
+
+      <div style={{ maxWidth: 360, margin: '28px auto 0' }}>
+        {scores !== null && !submitted && (
+          qualifies ? (
+            <div style={{ padding: 16, borderRadius: 16, background: COLORS.cream, border: `1px solid ${COLORS.espresso}10`, marginBottom: 20 }}>
+              <div style={{ ...sectionLabelStyle, marginBottom: 10 }}>You made the board. Somehow.</div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <input
+                  value={name}
+                  maxLength={16}
+                  onChange={(e) => setName(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
+                  placeholder="Your name"
+                  style={{ flex: 1, minWidth: 0, padding: '10px 12px', borderRadius: 12, fontSize: 15, outline: 'none', background: COLORS.paper, color: COLORS.espresso, border: `1px solid ${COLORS.espresso}20`, fontFamily: THEME.sansFont }}
+                />
+                <button
+                  onClick={submit}
+                  disabled={!name.trim() || busy}
+                  style={{ padding: '0 16px', borderRadius: 12, border: 'none', fontSize: 14, fontWeight: 600, fontFamily: 'inherit', background: COLORS.ctaBg, color: COLORS.ctaText, opacity: !name.trim() || busy ? 0.4 : 1, cursor: 'pointer' }}
+                >
+                  {busy ? '…' : 'Save'}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div style={{ padding: 14, borderRadius: 16, background: COLORS.cream, fontSize: 13, opacity: 0.8, textAlign: 'center', marginBottom: 20 }}>
+              Didn't make the top {MAX_SCORES}. The scoreboard has standards.
+            </div>
+          )
+        )}
+
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 28 }}>
+          <button
+            onClick={onAgain}
+            style={{ padding: '14px 0', borderRadius: 16, border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, fontSize: 14, fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer', background: COLORS.ctaBg, color: COLORS.ctaText }}
+          >
+            <RotateCcw size={15} /> Try again
+          </button>
+          <button
+            onClick={onExit}
+            style={{ padding: '14px 0', borderRadius: 16, fontSize: 14, fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer', background: 'transparent', color: COLORS.espresso, border: `1px solid ${COLORS.espresso}30` }}
+          >
+            I give up
+          </button>
+        </div>
+
+        <Scoreboard scores={scores} highlight={submitted} />
+      </div>
+    </div>
+  );
+}
+
+function Scoreboard({ scores: scoresProp, highlight }) {
+  const [own, setOwn] = useState(null);
+  const controlled = scoresProp !== undefined;
+
+  useEffect(() => {
+    if (controlled) return;
+    return onSnapshot(
+      SCORES_DOC,
+      (snap) => setOwn(snap.exists() ? (snap.data().scores || []) : []),
+      () => setOwn([])
+    );
+  }, [controlled]);
+
+  const scores = controlled ? scoresProp : own;
+
+  return (
+    <div>
+      <div style={{ ...sectionLabelStyle, display: 'flex', alignItems: 'center', gap: 6 }}>
+        <Trophy size={12} /> High scores
+      </div>
+      {scores === null ? (
+        <div style={{ fontFamily: THEME.monoFont, fontSize: 11, letterSpacing: '0.2em', opacity: 0.6, padding: '16px 0' }}>{THEME.brewingLabel}</div>
+      ) : scores.length === 0 ? (
+        <div style={{ textAlign: 'center', padding: '28px 16px', borderRadius: 16, fontSize: 14, opacity: 0.6, background: COLORS.cream, fontStyle: 'italic' }}>
+          No scores yet. Be the first disappointment.
+        </div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {scores.map((s, i) => {
+            const mine = highlight && s.at === highlight.at && s.name === highlight.name;
+            return (
+              <div
+                key={`${s.at}-${i}`}
+                className={mine ? 'new-order' : undefined}
+                style={{
+                  padding: '10px 14px', borderRadius: 14, display: 'flex', alignItems: 'center', gap: 12,
+                  background: mine ? COLORS.selectedBg : COLORS.cream,
+                  color: mine ? COLORS.selectedText : COLORS.espresso,
+                  border: `1px solid ${mine ? COLORS.copper + '40' : COLORS.espresso + '10'}`,
+                }}
+              >
+                <div style={{ width: 22, fontFamily: THEME.monoFont, fontSize: 12, opacity: 0.7, display: 'flex', justifyContent: 'center' }}>
+                  {i === 0 ? <Crown size={15} color={COLORS.copper} /> : i + 1}
+                </div>
+                <div style={{ flex: 1, minWidth: 0, fontFamily: THEME.serifFont, fontSize: 16, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {s.name}
+                </div>
+                <div style={{ fontFamily: THEME.monoFont, fontSize: 13, fontWeight: 500 }}>{s.score.toLocaleString()}</div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Admin: open/close the shop and leave a note on the door.
+function ShopToggle() {
+  const [shop, setShop] = useState(null);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const noteLoaded = useRef(false);
+
+  useEffect(() => onSnapshot(
+    SHOP_DOC,
+    (snap) => {
+      const d = snap.exists() ? snap.data() : {};
+      setShop({ closed: !!d.closed, note: d.note || '' });
+      if (!noteLoaded.current) { noteLoaded.current = true; setNote(d.note || ''); }
+    },
+    (err) => { console.error('shop listen failed', err); setShop({ closed: false, note: '' }); }
+  ), []);
+
+  const toggle = async () => {
+    if (!shop) return;
+    setBusy(true);
+    try {
+      await setDoc(SHOP_DOC, { closed: !shop.closed, updatedAt: serverTimestamp() }, { merge: true });
+    } catch (e) {
+      console.error('shop toggle failed', e);
+      alert('Could not update. Check your Firebase setup.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveNote = () => {
+    if (!shop || note.trim() === shop.note) return;
+    setDoc(SHOP_DOC, { note: note.trim() }, { merge: true }).catch(console.error);
+  };
+
+  const closed = !!shop?.closed;
+
+  return (
+    <div style={{
+      padding: 14, borderRadius: 16, marginBottom: 16,
+      background: closed ? COLORS.selectedBg : COLORS.cream,
+      color: closed ? COLORS.selectedText : COLORS.espresso,
+      border: `1px solid ${closed ? COLORS.copper : COLORS.espresso + '10'}`,
+      transition: 'all 0.2s',
+    }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flex: 1, minWidth: 0 }}>
+          <div style={{
+            width: 36, height: 36, borderRadius: '50%', flexShrink: 0,
+            background: closed ? COLORS.copper : COLORS.paper,
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+          }}>
+            {closed ? <DoorClosed size={16} color={COLORS.ctaText} /> : <DoorOpen size={16} color={COLORS.espressoLight} />}
+          </div>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontFamily: THEME.serifFont, fontSize: 15, fontWeight: 500 }}>
+              {shop === null ? 'Shop status' : closed ? 'Closed' : 'Open for orders'}
+            </div>
+            <div style={{ fontSize: 12, opacity: 0.75, marginTop: 2 }}>
+              {closed ? 'Customers get the closed sign + the game' : 'Customers can place orders'}
+            </div>
+          </div>
+        </div>
+        <button
+          onClick={toggle}
+          disabled={busy || shop === null}
+          style={{
+            padding: '8px 14px', borderRadius: 999, fontSize: 12, fontWeight: 600, border: 'none', flexShrink: 0,
+            background: closed ? COLORS.cream : COLORS.ctaBg,
+            color: closed ? COLORS.espresso : COLORS.ctaText,
+            cursor: busy ? 'wait' : 'pointer', opacity: busy || shop === null ? 0.5 : 1, fontFamily: 'inherit',
+          }}
+        >
+          {busy ? '...' : closed ? 'Open up' : 'Close shop'}
+        </button>
+      </div>
+      {closed && (
+        <input
+          value={note}
+          maxLength={80}
+          onChange={(e) => setNote(e.target.value)}
+          onBlur={saveNote}
+          onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+          placeholder="Note on the door (optional) — e.g. Back at 3"
+          style={{
+            marginTop: 12, width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 12, fontSize: 13, outline: 'none',
+            background: COLORS.paper, color: COLORS.espresso, border: `1px solid ${COLORS.espresso}20`, fontFamily: THEME.sansFont,
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
 function AdminView({ addons, saveMenu }) {
   const [authed, setAuthed] = useState(() => {
     try {
@@ -1921,6 +2630,7 @@ function AdminPanel({ addons, saveMenu, onSignOut }) {
         </button>
       </div>
 
+      <ShopToggle />
       <NotifToggle />
       <TotalStat />
       <OpenOrders />
