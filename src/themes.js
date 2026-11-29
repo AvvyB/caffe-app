@@ -24,6 +24,7 @@ const DEFAULT_THEME = {
     selectedText: '#f4ede0', // cream
     starfield: false,
     leaves: false,
+    snow: false,
     // Featured (seasonal) drink card
     featuredBg: 'linear-gradient(135deg, #b8743d 0%, #8f5526 100%)',
     featuredText: '#fbf7ee',
@@ -78,6 +79,7 @@ const STAR_WARS_THEME = {
     selectedBg: '#2a2418',     // dark olive-brown (raised gold-tinted panel)
     selectedText: '#ffb700',   // bright gold
     leaves: false,
+    snow: false,
     featuredBg: 'linear-gradient(135deg, #ffb700 0%, #c98a00 100%)',
     featuredText: '#06060d',
     featuredGlow: '#ffb700',
@@ -155,6 +157,7 @@ const FOURTH_OF_JULY_THEME = {
     danger: '#e23b4e',         // firework red
     fireworks: true,           // signal to App.jsx to render the fireworks layer
     leaves: false,
+    snow: false,
     featuredBg: 'linear-gradient(135deg, #e23b4e 0%, #5b8def 100%)',
     featuredText: '#ffffff',
     featuredGlow: '#e23b4e',
@@ -206,6 +209,7 @@ const AUTUMN_THEME = {
     selectedText: '#fbe9d0',
     starfield: false,
     leaves: true,              // signal to App.jsx to render falling leaves
+    snow: false,
     featuredBg: 'linear-gradient(135deg, #e07a2f 0%, #b8451b 60%, #8a2f12 100%)',
     featuredText: '#fff3e0',
     featuredGlow: '#e07a2f',
@@ -229,11 +233,59 @@ const AUTUMN_THEME = {
   exclusiveDrinks: [],
 };
 
+const CHRISTMAS_THEME = {
+  id: 'christmas',
+
+  // Dark evergreen night so the white snow reads. Like Star Wars,
+  // "espresso" is the light text color here.
+  colors: {
+    paper: '#0d2118',          // deep evergreen night
+    cream: '#163324',          // card surface
+    creamDark: '#1d3f2d',      // raised / hover
+    espresso: '#f7f0e3',       // PRIMARY TEXT — warm snow white
+    espressoLight: '#c8d5c9',
+    copper: '#e0b354',         // tinsel gold — selected chips
+    copperDark: '#f0cd78',     // bright gold accents, labels
+    ice: '#9fd6ff',
+    accent: '#e0b354',
+    danger: '#ff6b5e',
+    ctaBg: '#c8202e',          // Santa red
+    ctaText: '#fff7ec',
+    hotColor: '#ff6b4a',
+    selectedBg: '#7e1520',     // cranberry
+    selectedText: '#fff2e0',
+    starfield: false,
+    leaves: false,
+    snow: true,                // signal to App.jsx to render falling snow + holiday easter eggs
+    featuredBg: 'repeating-linear-gradient(135deg, #b3121f 0px, #b3121f 14px, #c8202e 14px, #c8202e 28px)',
+    featuredText: '#fffaf3',
+    featuredGlow: '#e8323f',
+  },
+
+  fontsLink:
+    'https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=DM+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap',
+  serifFont: "'Fraunces', serif",
+  sansFont: "'DM Sans', sans-serif",
+  monoFont: "'JetBrains Mono', monospace",
+
+  brandName: 'Caffè',
+  tagline: 'Holiday edition',
+  heroPre: '— The Holiday Menu',
+  heroLine: ['Pour yourself some ', 'cheer', '.'],
+  brewingLabel: 'CHECKING IT TWICE...',
+  ownerHeroPre: "— Santa's workshop",
+  ownerHeroLine: ['Curate the ', 'cheer', '.'],
+  notifyTitle: 'New order 🎄',
+
+  exclusiveDrinks: [],
+};
+
 const THEMES = {
   default: DEFAULT_THEME,
   starwars: STAR_WARS_THEME,
   fourthofjuly: FOURTH_OF_JULY_THEME,
   autumn: AUTUMN_THEME,
+  christmas: CHRISTMAS_THEME,
 };
 
 export function getTheme(name) {

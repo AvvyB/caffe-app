@@ -180,10 +180,10 @@ Lives in `src/push.js` as `VAPID_PUBLIC_KEY`. Must exactly match `VAPID_PUBLIC_K
 
 ## Themes
 
-Defined in `src/themes.js`. Four themes: `default`, `starwars`, `fourthofjuly`, and `autumn`. Active theme picked by `THEME_NAME` in `src/config.js` — just change the string and commit.
+Defined in `src/themes.js`. Five themes: `default`, `starwars`, `fourthofjuly`, `autumn`, and `christmas`. Active theme picked by `THEME_NAME` in `src/config.js` — just change the string and commit.
 
 A theme is a flat object exporting:
-- `colors`: a palette including semantic tokens (`ctaBg`, `ctaText`, `selectedBg`, `selectedText`, `hotColor`, `featuredBg`/`featuredText`/`featuredGlow` for the seasonal drink card, `starfield: boolean`, `fireworks: boolean`, `leaves: boolean` for the background effect layers)
+- `colors`: a palette including semantic tokens (`ctaBg`, `ctaText`, `selectedBg`, `selectedText`, `hotColor`, `featuredBg`/`featuredText`/`featuredGlow` for the seasonal drink card, `starfield: boolean`, `fireworks: boolean`, `leaves: boolean`, `snow: boolean` for the background effect layers)
 - `fontsLink`, `serifFont`, `sansFont`, `monoFont`: Google Fonts URL + font-family strings
 - `brandName`, `tagline`, `heroPre`, `heroLine: [pre, accent, post]`, `brewingLabel`, `ownerHeroPre`, `ownerHeroLine`, `notifyTitle`: all copy strings
 - `exclusiveDrinks: []`: extra drinks added to the base list **only when this theme is active** (Star Wars adds The Dark Side, Jedi Mind Trick, Blue Milk, The Wookiee, Twin Suns of Tatooine)
@@ -237,6 +237,7 @@ All keyframes are declared once inside `App.jsx` in a `<style>` block near the t
 - `confettiOut` — uses CSS custom props `--dx`/`--dy` for direction (success-screen confetti dots)
 - `leafFall` / `leafSway` — falling-leaves layer (`--drift`/`--spin` custom props), only when the theme sets `leaves: true`
 - `sheen` — light sweep across the featured drink card
+- `sleighFly`, `toastIn` — Christmas easter eggs (sleigh flyby, golden-snowflake toast)
 
 Helper classes also live there:
 - `.step-enter` → fadeUp 0.45s
@@ -244,6 +245,14 @@ Helper classes also live there:
 - Generic `button { transition: ...; }` and `button:active { transform: scale(0.97); }`
 
 Add new animations to this style block, not as separate `<style>` tags scattered through the file.
+
+### Christmas easter eggs (only when `COLORS.snow` is true)
+
+- Tap the header logo 5× within 2s → sleigh flyby
+- Tap the italic hero word ("cheer") → 8s blizzard
+- A tappable golden snowflake falls ~10–20s after load, then every 40–80s; catches counted in localStorage (`caffe-golden-flakes`)
+- Ordering under certain names (Santa, Grinch, Rudolph, Scrooge, Frosty, Buddy, Elf, Kevin, Mrs Claus) swaps the success-screen copy — see `NAME_EGGS`
+- On Dec 25 the tagline and success screen say Merry Christmas
 
 ---
 
@@ -257,7 +266,7 @@ Edit `BASE_DRINKS` (or `STAR_WARS_THEME.exclusiveDrinks` in `themes.js` if it's 
 { id: 'unique-id', name: 'Display Name', desc: 'Short description', group: 'shots' | 'milk', temps: ['hot' | 'iced'] }
 ```
 
-`group: 'shots'` shows under "Espresso shots" subheader; `'milk'` shows under "Espresso with milk." `'featured'` renders the decorated `FeaturedButton` at the top of the list, skips the add-ons page, and asks only about whipped cream (Pumpkin Spice Latte uses this). `temps` controls which buttons (hot/iced) reveal the drink.
+`group: 'shots'` shows under "Espresso shots" subheader; `'milk'` shows under "Espresso with milk." `'featured'` renders the decorated `FeaturedButton` at the top of the list, skips the add-ons page, and asks only about whipped cream (Peppermint Mocha uses this; optional `icon` is a lucide component for its badge). `temps` controls which buttons (hot/iced) reveal the drink.
 
 ### Add an add-on category (e.g. "Sweeteners")
 
@@ -273,7 +282,7 @@ Three places:
 
 ### Switch theme
 
-`src/config.js` → `THEME_NAME = 'default'`, `'starwars'`, `'fourthofjuly'`, or `'autumn'`. Commit. That's it.
+`src/config.js` → `THEME_NAME = 'default'`, `'starwars'`, `'fourthofjuly'`, `'autumn'`, or `'christmas'`. Commit. That's it.
 
 ### Mark all open orders complete (e.g. end of day)
 

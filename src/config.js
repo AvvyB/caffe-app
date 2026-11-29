@@ -8,6 +8,6 @@
 export const ADMIN_PASSWORD = '33g@edHUzyYb!p';
  
 // Switch the look of the app.
-// Options: 'default'  ·  'starwars'  ·  'fourthofjuly'  ·  'autumn'
-export const THEME_NAME = 'autumn';
+// Options: 'default'  ·  'starwars'  ·  'fourthofjuly'  ·  'autumn'  ·  'christmas'
+export const THEME_NAME = 'christmas';
  

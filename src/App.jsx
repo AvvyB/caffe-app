@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { Plus, Trash2, Coffee, Settings, ShoppingBag, Check, ChevronLeft, Snowflake, Flame, Bell, BellOff, Lock, LogOut, X, Inbox, Leaf, Sparkles, DoorClosed, DoorOpen, Trophy, Crown, Gamepad2, RotateCcw, Thermometer } from 'lucide-react';
+import { Plus, Trash2, Coffee, Settings, ShoppingBag, Check, ChevronLeft, Snowflake, Flame, Bell, BellOff, Lock, LogOut, X, Inbox, Sparkles, CandyCane, DoorClosed, DoorOpen, Trophy, Crown, Gamepad2, RotateCcw, Thermometer } from 'lucide-react';
 import { onSnapshot, setDoc, addDoc, updateDoc, collection, query, where, orderBy, doc, serverTimestamp, increment, runTransaction } from 'firebase/firestore';
 import { MENU_DOC, db } from './firebase';
 import { pushSupported, checkSubscribed, subscribeToPush, unsubscribeFromPush, notifyOrder } from './push';
@@ -16,7 +16,7 @@ const FONTS_LINK = THEME.fontsLink;
 // group: 'featured' drinks are fixed recipes — they skip the add-ons page and
 // only ask about whipped cream. Rendered at the top of the drink list.
 const BASE_DRINKS = [
-  { id: 'psl', name: 'Pumpkin Spice Latte', desc: 'Espresso, steamed milk, real pumpkin, and warm autumn spices', group: 'featured', temps: ['hot', 'iced'] },
+  { id: 'peppermintmocha', name: 'Peppermint Mocha', desc: 'Espresso, rich chocolate, steamed milk, and a cool kick of peppermint', group: 'featured', temps: ['hot', 'iced'], icon: CandyCane },
   { id: 'single', name: 'Single Shot', desc: 'One pure shot of espresso', group: 'shots', temps: ['hot'] },
   { id: 'doppio', name: 'Doppio', desc: 'A double shot, twice the depth', group: 'shots', temps: ['hot'] },
   { id: 'americano', name: 'Americano', desc: 'Espresso lengthened with water', group: 'shots', temps: ['hot', 'iced'] },
@@ -123,6 +123,26 @@ export default function App() {
   const [decaf, setDecaf] = useState(false);
   const [whip, setWhip] = useState(null); // featured drinks only: true / false / null (unanswered)
   const [shopClosed, setShopClosed] = useState(null); // null until first snapshot
+  const [orderName, setOrderName] = useState('');
+  const [sleigh, setSleigh] = useState(false);
+  const [toast, setToast] = useState(null);
+  const logoTaps = useRef([]);
+
+  const tapLogo = () => {
+    if (!COLORS.snow) return;
+    const now = Date.now();
+    logoTaps.current = [...logoTaps.current.filter((t) => now - t < 2000), now];
+    if (logoTaps.current.length >= 5) { logoTaps.current = []; setSleigh(true); }
+  };
+
+  const catchGoldenFlake = () => {
+    let n = 1;
+    try {
+      n = (parseInt(localStorage.getItem(GOLDEN_KEY), 10) || 0) + 1;
+      localStorage.setItem(GOLDEN_KEY, String(n));
+    } catch (e) {}
+    setToast(n === 1 ? '✨ You caught a golden snowflake!' : `✨ Golden snowflake #${n}. Show-off.`);
+  };
 
   // Match the browser chrome / iOS status-bar area to the active theme so the
   // top of the screen doesn't show a mismatched bar (index.html hardcodes the
@@ -259,6 +279,7 @@ export default function App() {
       notifyOrder(`${trimmed} — ${orderText}`, THEME.notifyTitle);
     }
 
+    setOrderName(trimmed);
     setAskingName(false);
     setOrderPlaced(true);
     setTimeout(() => {
@@ -384,8 +405,17 @@ export default function App() {
           0%, 60% { transform: translateX(0); }
           100%    { transform: translateX(350%); }
         }
+        @keyframes sleighFly {
+          from { transform: translate3d(-100%, 10px, 0); }
+          50%  { transform: translate3d(calc(50vw - 50%), -18px, 0); }
+          to   { transform: translate3d(100vw, 6px, 0); }
+        }
+        @keyframes toastIn {
+          from { opacity: 0; transform: translate(-50%, -12px) scale(0.9); }
+          to   { opacity: 1; transform: translate(-50%, 0) scale(1); }
+        }
         @media (prefers-reduced-motion: reduce) {
-          .leaf-layer { display: none; }
+          .leaf-layer, .snow-layer { display: none; }
           .featured-sheen { display: none; }
         }
         .step-enter { animation: fadeUp 0.45s ease-out both; }
@@ -460,6 +490,10 @@ export default function App() {
       })()}
 
       {COLORS.leaves && !askingName && <FallingLeaves />}
+      {COLORS.snow && !askingName && <FallingSnow />}
+      {COLORS.snow && !askingName && view === 'order' && !intro && <GoldenFlake onCatch={catchGoldenFlake} />}
+      {sleigh && <SleighFlyby onDone={() => setSleigh(false)} />}
+      {toast && <Toast message={toast} onDone={() => setToast(null)} />}
       {intro && <IntroSplash phase={intro} />}
 
       {/* Header */}
@@ -480,7 +514,10 @@ export default function App() {
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <div
+            onClick={tapLogo}
             style={{
+              WebkitTapHighlightColor: 'transparent',
+              cursor: COLORS.snow ? 'pointer' : 'default',
               width: 32,
               height: 32,
               borderRadius: '50%',
@@ -497,7 +534,7 @@ export default function App() {
               {THEME.brandName}
             </div>
             <div style={{ fontFamily: THEME.monoFont, fontSize: 9, letterSpacing: '0.2em', color: COLORS.copperDark, textTransform: 'uppercase', marginTop: 2 }}>
-              {THEME.tagline}
+              {COLORS.snow && isChristmasDay() ? 'Merry Christmas!' : THEME.tagline}
             </div>
           </div>
         </div>
@@ -540,7 +577,7 @@ export default function App() {
         ) : view === 'order' && shopClosed ? (
           <ClosedView />
         ) : view === 'order' ? (
-          <OrderView {...{ temp, setTemp, base, setBase, addons, selected, setSelected, toggleSelected, sweetness, setSweetness, baseObj, decaf, setDecaf, whip, setWhip, requestPlaceOrder, submitOrder, askingName, setAskingName, orderPlaced }} />
+          <OrderView {...{ temp, setTemp, base, setBase, addons, selected, setSelected, toggleSelected, sweetness, setSweetness, baseObj, decaf, setDecaf, whip, setWhip, requestPlaceOrder, submitOrder, askingName, setAskingName, orderPlaced, orderName }} />
         ) : (
           <AdminView addons={addons} saveMenu={saveMenu} />
         )}
@@ -549,7 +586,7 @@ export default function App() {
   );
 }
 
-function OrderView({ temp, setTemp, base, setBase, addons, selected, setSelected, toggleSelected, sweetness, setSweetness, baseObj, decaf, setDecaf, whip, setWhip, requestPlaceOrder, submitOrder, askingName, setAskingName, orderPlaced }) {
+function OrderView({ temp, setTemp, base, setBase, addons, selected, setSelected, toggleSelected, sweetness, setSweetness, baseObj, decaf, setDecaf, whip, setWhip, requestPlaceOrder, submitOrder, askingName, setAskingName, orderPlaced, orderName }) {
   // Paged flow: 0 temp · 1 drink · 2 caffeine · 3 customize (or whipped cream for featured drinks)
   const [step, setStep] = useState(0);
   const [dir, setDir] = useState(1);
@@ -561,6 +598,8 @@ function OrderView({ temp, setTemp, base, setBase, addons, selected, setSelected
   }, [temp, base]);
 
   if (orderPlaced) {
+    const egg = COLORS.snow ? NAME_EGGS[(orderName || '').trim().toLowerCase()] : null;
+    const xmasDay = COLORS.snow && isChristmasDay();
     return (
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '96px 24px', textAlign: 'center', position: 'relative', overflow: 'hidden' }}>
         {/* Confetti — small dots radiating from the check */}
@@ -614,12 +653,12 @@ function OrderView({ temp, setTemp, base, setBase, addons, selected, setSelected
           fontFamily: THEME.serifFont, fontSize: 32, fontWeight: 500, letterSpacing: '-0.02em', lineHeight: 1.1, margin: 0,
           animation: 'fadeUp 0.5s ease-out 0.35s both',
         }}>
-          Your order is in.
+          {egg ? egg[0] : xmasDay ? 'Merry Christmas!' : 'Your order is in.'}
         </h2>
         <p style={{
           marginTop: 12, fontSize: 14, opacity: 0.7,
           animation: 'fadeUp 0.5s ease-out 0.5s both',
-        }}>We'll have it ready in a few minutes.</p>
+        }}>{egg ? egg[1] : xmasDay ? "Your order's in. We'll have it ready in a few minutes." : "We'll have it ready in a few minutes."}</p>
         <div style={{
           marginTop: 24, padding: '8px 16px', borderRadius: 999,
           fontFamily: THEME.monoFont, fontSize: 11, letterSpacing: '0.2em',
@@ -736,7 +775,12 @@ function OrderView({ temp, setTemp, base, setBase, addons, selected, setSelected
           <div style={{ marginBottom: 32 }}>
             <div style={sectionLabelStyle}>{THEME.heroPre}</div>
             <h1 style={{ fontFamily: THEME.serifFont, fontSize: 44, fontWeight: 500, lineHeight: 0.95, letterSpacing: '-0.03em', margin: 0 }}>
-              {THEME.heroLine[0]}<em style={{ fontStyle: 'italic', color: COLORS.copperDark }}>{THEME.heroLine[1]}</em>{THEME.heroLine[2]}
+              {THEME.heroLine[0]}
+              <em
+                onClick={COLORS.snow ? () => window.dispatchEvent(new Event(BLIZZARD_EVENT)) : undefined}
+                style={{ fontStyle: 'italic', color: COLORS.copperDark, cursor: COLORS.snow ? 'pointer' : undefined, WebkitTapHighlightColor: 'transparent' }}
+              >{THEME.heroLine[1]}</em>
+              {THEME.heroLine[2]}
             </h1>
           </div>
         ) : (
@@ -1213,7 +1257,7 @@ function FeaturedButton({ item, active, onClick }) {
           animation: 'float 3s ease-in-out infinite',
         }}
       >
-        <Leaf size={22} />
+        {React.createElement(item.icon || Sparkles, { size: 22 })}
       </div>
       <div style={{ flex: 1, position: 'relative' }}>
         <div style={{ fontFamily: THEME.monoFont, fontSize: 9, letterSpacing: '0.2em', textTransform: 'uppercase', opacity: 0.85, marginBottom: 4, display: 'flex', alignItems: 'center', gap: 5 }}>
@@ -1232,6 +1276,176 @@ function FeaturedButton({ item, active, onClick }) {
         }}
       />
     </button>
+  );
+}
+
+// ============================================================
+// Christmas: falling snow + hidden easter eggs (only when COLORS.snow)
+//   · tap the header logo 5× quickly  → sleigh flyby
+//   · tap the italic hero word        → blizzard
+//   · catch the golden snowflake      → counted in localStorage
+//   · order as Santa / Grinch / etc.  → custom success screen
+//   · open it on Dec 25               → Merry Christmas copy
+// ============================================================
+
+const BLIZZARD_EVENT = 'caffe:blizzard';
+const GOLDEN_KEY = 'caffe-golden-flakes';
+const isChristmasDay = () => { const d = new Date(); return d.getMonth() === 11 && d.getDate() === 25; };
+
+const NAME_EGGS = {
+  santa: ['Ho ho ho!', 'Milk and cookies are on the house, big guy.'],
+  'santa claus': ['Ho ho ho!', 'Milk and cookies are on the house, big guy.'],
+  'mrs claus': ['The real boss is here.', "Your order skips the line. Don't tell Santa."],
+  grinch: ['Your heart just grew three sizes.', "We'll still make it. Begrudgingly."],
+  'the grinch': ['Your heart just grew three sizes.', "We'll still make it. Begrudgingly."],
+  rudolph: ['Your nose is glowing.', "Ready before the fog rolls in. You'll guide it home."],
+  scrooge: ['Bah, humbug.', "That'll be... kidding. It's free. It's always free."],
+  frosty: ['Careful, don\'t melt.', "We'd suggest iced. Obviously."],
+  buddy: ['Son of a nutcracker!', 'Made with all four food groups: candy, candy canes, candy corn, and syrup.'],
+  elf: ['Back to the workshop!', "Your order's in. Santa's watching your tip jar."],
+  kevin: ["You guys give up? Or are you thirsty for more?", 'Order received. Keep the house safe.'],
+};
+
+function FallingSnow() {
+  const [blizzard, setBlizzard] = useState('off'); // 'off' | 'on' | 'fading'
+
+  useEffect(() => {
+    let fade, off;
+    const start = () => {
+      clearTimeout(fade); clearTimeout(off);
+      setBlizzard('on');
+      fade = setTimeout(() => setBlizzard('fading'), 7000);
+      off = setTimeout(() => setBlizzard('off'), 8500);
+    };
+    window.addEventListener(BLIZZARD_EVENT, start);
+    return () => { window.removeEventListener(BLIZZARD_EVENT, start); clearTimeout(fade); clearTimeout(off); };
+  }, []);
+
+  const flakes = useMemo(() => Array.from({ length: 30 }, (_, i) => ({
+    left: (i * 37 + 11) % 100,
+    icon: i % 4 === 0,
+    size: i % 4 === 0 ? 10 + ((i * 3) % 8) : 3 + ((i * 7) % 4),
+    duration: 11 + ((i * 5) % 10),
+    delay: -((i * 3.7) % 20),
+    sway: 2.4 + ((i * 1.3) % 2.2),
+    drift: (i % 2 ? 1 : -1) * (15 + ((i * 13) % 45)),
+    spin: (i % 2 ? 1 : -1) * (90 + ((i * 47) % 270)),
+    opacity: 0.4 + ((i * 3) % 5) * 0.1,
+  })), []);
+
+  const storm = useMemo(() => Array.from({ length: 50 }, (_, i) => ({
+    left: (i * 23 + 7) % 100,
+    icon: i % 3 === 0,
+    size: i % 3 === 0 ? 12 + ((i * 5) % 10) : 4 + ((i * 7) % 4),
+    duration: 2.6 + ((i * 7) % 20) / 10,
+    delay: ((i * 13) % 30) / 10,
+    sway: 1 + ((i * 3) % 10) / 10,
+    drift: -(60 + ((i * 17) % 120)),
+    spin: (i % 2 ? 1 : -1) * (180 + ((i * 47) % 360)),
+    opacity: 0.6 + ((i * 3) % 4) * 0.1,
+  })), []);
+
+  const renderFlake = (f, i) => (
+    <span
+      key={i}
+      style={{
+        position: 'absolute', top: 0, left: `${f.left}%`,
+        '--drift': `${f.drift}px`, '--spin': `${f.spin}deg`,
+        animation: `leafFall ${f.duration}s linear ${f.delay}s infinite`,
+        opacity: f.opacity, willChange: 'transform',
+      }}
+    >
+      <span style={{ display: 'block', animation: `leafSway ${f.sway}s ease-in-out ${f.delay}s infinite alternate` }}>
+        {f.icon
+          ? <Snowflake size={f.size} color="#ffffff" strokeWidth={1.6} style={{ display: 'block' }} />
+          : <span style={{ display: 'block', width: f.size, height: f.size, borderRadius: '50%', background: '#ffffff', boxShadow: '0 0 6px #ffffff99' }} />}
+      </span>
+    </span>
+  );
+
+  return (
+    <div aria-hidden className="snow-layer" style={{ position: 'fixed', inset: 0, overflow: 'hidden', pointerEvents: 'none', zIndex: 2 }}>
+      {flakes.map(renderFlake)}
+      {blizzard !== 'off' && (
+        <div style={{ position: 'absolute', inset: 0, opacity: blizzard === 'on' ? 1 : 0, transition: 'opacity 1.4s ease-out', animation: 'fadeIn 0.6s ease-out both' }}>
+          {storm.map(renderFlake)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// A rare tappable gold flake drifts down every so often.
+function GoldenFlake({ onCatch }) {
+  const [flake, setFlake] = useState(null);
+  const [spawned, setSpawned] = useState(0);
+
+  useEffect(() => {
+    if (flake) return;
+    const wait = spawned === 0 ? 10000 + Math.random() * 10000 : 40000 + Math.random() * 40000;
+    const t = setTimeout(() => {
+      setFlake({ id: Date.now(), left: 8 + Math.random() * 74 });
+      setSpawned((n) => n + 1);
+    }, wait);
+    return () => clearTimeout(t);
+  }, [flake, spawned]);
+
+  if (!flake) return null;
+  return (
+    <div className="snow-layer" style={{ position: 'fixed', inset: 0, overflow: 'hidden', pointerEvents: 'none', zIndex: 3 }}>
+      <button
+        key={flake.id}
+        aria-label="Golden snowflake"
+        onClick={() => { setFlake(null); onCatch(); }}
+        onAnimationEnd={(e) => { if (e.target === e.currentTarget) setFlake(null); }}
+        style={{
+          position: 'absolute', top: 0, left: `${flake.left}%`,
+          width: 48, height: 48, padding: 0, border: 'none', background: 'transparent',
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+          pointerEvents: 'auto', cursor: 'pointer', WebkitTapHighlightColor: 'transparent',
+          '--drift': '40px', '--spin': '540deg',
+          animation: 'leafFall 9s linear both',
+        }}
+      >
+        <Snowflake size={24} color="#ffd34d" strokeWidth={2.2} style={{ filter: 'drop-shadow(0 0 6px #ffd34d) drop-shadow(0 0 12px #ffb70088)' }} />
+      </button>
+    </div>
+  );
+}
+
+function SleighFlyby({ onDone }) {
+  return (
+    <div aria-hidden style={{ position: 'fixed', left: 0, right: 0, top: '22%', zIndex: 60, pointerEvents: 'none', overflow: 'hidden', height: 120 }}>
+      <div
+        onAnimationEnd={onDone}
+        style={{ position: 'absolute', left: 0, top: 30, whiteSpace: 'nowrap', fontSize: 38, lineHeight: 1, animation: 'sleighFly 3.4s ease-in-out both' }}
+      >
+        <span style={{ fontSize: 18, opacity: 0.8 }}>✨✨✨</span>🛷🦌🦌🦌
+        <div style={{ fontFamily: THEME.monoFont, fontSize: 12, letterSpacing: '0.3em', color: COLORS.copperDark, marginTop: 8, textTransform: 'uppercase' }}>
+          Ho ho ho!
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Toast({ message, onDone }) {
+  useEffect(() => {
+    const t = setTimeout(onDone, 3200);
+    return () => clearTimeout(t);
+  }, [message]);
+  return (
+    <div style={{
+      position: 'fixed', left: '50%', top: 'calc(72px + env(safe-area-inset-top))', zIndex: 70,
+      transform: 'translateX(-50%)', maxWidth: 'calc(100% - 40px)',
+      padding: '10px 16px', borderRadius: 999,
+      background: COLORS.selectedBg, color: COLORS.selectedText, border: `1px solid ${COLORS.copper}66`,
+      boxShadow: '0 8px 24px rgba(0,0,0,0.3)',
+      fontSize: 13, fontWeight: 500, textAlign: 'center',
+      animation: 'toastIn 0.4s cubic-bezier(0.34, 1.56, 0.64, 1) both',
+    }}>
+      {message}
+    </div>
   );
 }
 
@@ -1261,7 +1475,7 @@ function IntroSplash({ phase }) {
           size: 12 + ((i * 7) % 12),
           spin: (i % 2 ? 1 : -1) * (180 + ((i * 47) % 400)),
           delay: ((i * 13) % 14) / 100,
-          color: COLORS.leaves ? LEAF_PALETTE[i % LEAF_PALETTE.length] : dotColors[i % dotColors.length],
+          color: COLORS.leaves ? LEAF_PALETTE[i % LEAF_PALETTE.length] : COLORS.snow ? ['#ffffff', COLORS.ice, COLORS.copper][i % 3] : dotColors[i % dotColors.length],
         };
       }),
     []
@@ -1302,6 +1516,8 @@ function IntroSplash({ phase }) {
           >
             {COLORS.leaves
               ? <LeafShape size={pt.size} color={pt.color} />
+              : COLORS.snow
+              ? <Snowflake size={pt.size} color={pt.color} strokeWidth={1.8} style={{ display: 'block' }} />
               : <span style={{ display: 'block', width: pt.size * 0.6, height: pt.size * 0.6, borderRadius: '50%', background: pt.color }} />}
           </span>
         ))}
