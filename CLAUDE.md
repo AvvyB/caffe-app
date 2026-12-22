@@ -266,7 +266,7 @@ Edit `BASE_DRINKS` (or `STAR_WARS_THEME.exclusiveDrinks` in `themes.js` if it's 
 { id: 'unique-id', name: 'Display Name', desc: 'Short description', group: 'shots' | 'milk', temps: ['hot' | 'iced'] }
 ```
 
-`group: 'shots'` shows under "Espresso shots" subheader; `'milk'` shows under "Espresso with milk." `'featured'` renders the decorated `FeaturedButton` at the top of the list, skips the add-ons page, and asks only about whipped cream (Peppermint Mocha uses this; optional `icon` is a lucide component for its badge). `temps` controls which buttons (hot/iced) reveal the drink.
+`group: 'shots'` shows under "Espresso shots" subheader; `'milk'` shows under "Espresso with milk." `'featured'` renders the decorated `FeaturedButton` at the top of the list, skips the add-ons page, and asks only about whipped cream (Peppermint Mocha uses this; optional `icon` is a lucide component for its badge). Year-round featured drinks (Strawberry Shortcake Latte, Caramanilla Latte) also set `tag` (replaces the "Seasonal special" label), `card: { bg, text, glow }` (replaces the theme's featured colors), and `whipDesc`; keep them when swapping the seasonal drink. `temps` controls which buttons (hot/iced) reveal the drink.
 
 ### Add an add-on category (e.g. "Sweeteners")
 

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { Plus, Trash2, Coffee, Settings, ShoppingBag, Check, ChevronLeft, Snowflake, Flame, Bell, BellOff, Lock, LogOut, X, Inbox, Sparkles, CandyCane, DoorClosed, DoorOpen, Trophy, Crown, Gamepad2, RotateCcw, Thermometer } from 'lucide-react';
+import { Plus, Trash2, Coffee, Settings, ShoppingBag, Check, ChevronLeft, Snowflake, Flame, Bell, BellOff, Lock, LogOut, X, Inbox, Sparkles, CandyCane, CakeSlice, Candy, DoorClosed, DoorOpen, Trophy, Crown, Gamepad2, RotateCcw, Thermometer } from 'lucide-react';
 import { onSnapshot, setDoc, addDoc, updateDoc, collection, query, where, orderBy, doc, serverTimestamp, increment, runTransaction } from 'firebase/firestore';
 import { MENU_DOC, db } from './firebase';
 import { pushSupported, checkSubscribed, subscribeToPush, unsubscribeFromPush, notifyOrder } from './push';
@@ -15,8 +15,24 @@ const FONTS_LINK = THEME.fontsLink;
 
 // group: 'featured' drinks are fixed recipes — they skip the add-ons page and
 // only ask about whipped cream. Rendered at the top of the drink list.
+// Seasonal ones take the theme's card look; year-round ones set their own
+// tag/card so they never look seasonal — leave those in when swapping seasons.
 const BASE_DRINKS = [
   { id: 'peppermintmocha', name: 'Peppermint Mocha', desc: 'Espresso, rich chocolate, steamed milk, and a cool kick of peppermint', group: 'featured', temps: ['hot', 'iced'], icon: CandyCane },
+  {
+    id: 'strawberryshortcake', name: 'Strawberry Shortcake Latte',
+    desc: 'Dessert first, no fork required. Sweet strawberry and creamy vanilla swirled into a silky latte',
+    group: 'featured', temps: ['hot', 'iced'], icon: CakeSlice,
+    tag: 'House special', whipDesc: 'Piled high, like any good shortcake',
+    card: { bg: 'linear-gradient(135deg, #c93a5a 0%, #a3224a 100%)', text: '#fff5f6', glow: '#e0607c' },
+  },
+  {
+    id: 'caramanilla', name: 'Caramanilla Latte',
+    desc: "Caramel or vanilla? Yes. Buttery caramel and smooth vanilla melted into one dreamy latte",
+    group: 'featured', temps: ['hot', 'iced'], icon: Candy,
+    tag: 'House special', whipDesc: 'Piled high and pillowy',
+    card: { bg: 'linear-gradient(135deg, #9c5a22 0%, #744016 100%)', text: '#fff6e6', glow: '#cf8a3e' },
+  },
   { id: 'single', name: 'Single Shot', desc: 'One pure shot of espresso', group: 'shots', temps: ['hot'] },
   { id: 'doppio', name: 'Doppio', desc: 'A double shot, twice the depth', group: 'shots', temps: ['hot'] },
   { id: 'americano', name: 'Americano', desc: 'Espresso lengthened with water', group: 'shots', temps: ['hot', 'iced'] },
@@ -896,7 +912,7 @@ function OrderView({ temp, setTemp, base, setBase, addons, selected, setSelected
             </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {[
-                { v: true, label: 'Whipped cream', desc: 'Piled high, dusted with spice' },
+                { v: true, label: 'Whipped cream', desc: baseObj?.whipDesc || 'Piled high, dusted with spice' },
                 { v: false, label: 'No whip', desc: 'Keep it simple' },
               ].map((o, i) => (
                 <div key={o.label} style={{ animation: `fadeUp 0.4s ease-out ${i * 70}ms both` }}>
@@ -1225,6 +1241,7 @@ function BaseButton({ item, active, onClick }) {
 
 // Decorated card for group: 'featured' drinks — gradient, glow, drifting sheen
 function FeaturedButton({ item, active, onClick }) {
+  const card = item.card || { bg: COLORS.featuredBg, text: COLORS.featuredText, glow: COLORS.featuredGlow };
   return (
     <button
       onClick={onClick}
@@ -1236,12 +1253,12 @@ function FeaturedButton({ item, active, onClick }) {
         display: 'flex',
         alignItems: 'center',
         gap: 14,
-        background: COLORS.featuredBg,
-        color: COLORS.featuredText,
-        border: `1px solid ${active ? COLORS.featuredText : COLORS.featuredGlow + '80'}`,
+        background: card.bg,
+        color: card.text,
+        border: `1px solid ${active ? card.text : card.glow + '80'}`,
         boxShadow: active
-          ? `0 0 0 3px ${COLORS.featuredGlow}55, 0 8px 24px ${COLORS.featuredGlow}40`
-          : `0 6px 20px ${COLORS.featuredGlow}33`,
+          ? `0 0 0 3px ${card.glow}55, 0 8px 24px ${card.glow}40`
+          : `0 6px 20px ${card.glow}33`,
         cursor: 'pointer',
         fontFamily: 'inherit',
         position: 'relative',
@@ -1252,8 +1269,8 @@ function FeaturedButton({ item, active, onClick }) {
         style={{
           width: 44, height: 44, borderRadius: 14, flexShrink: 0,
           display: 'flex', alignItems: 'center', justifyContent: 'center',
-          background: `${COLORS.featuredText}22`,
-          border: `1px solid ${COLORS.featuredText}33`,
+          background: `${card.text}22`,
+          border: `1px solid ${card.text}33`,
           animation: 'float 3s ease-in-out infinite',
         }}
       >
@@ -1261,7 +1278,7 @@ function FeaturedButton({ item, active, onClick }) {
       </div>
       <div style={{ flex: 1, position: 'relative' }}>
         <div style={{ fontFamily: THEME.monoFont, fontSize: 9, letterSpacing: '0.2em', textTransform: 'uppercase', opacity: 0.85, marginBottom: 4, display: 'flex', alignItems: 'center', gap: 5 }}>
-          <Sparkles size={10} /> Seasonal special
+          <Sparkles size={10} /> {item.tag || 'Seasonal special'}
         </div>
         <div style={{ fontFamily: THEME.serifFont, fontSize: 19, fontWeight: 600, letterSpacing: '-0.01em' }}>{item.name}</div>
         <div style={{ fontSize: 12, opacity: 0.85, marginTop: 2 }}>{item.desc}</div>
@@ -1270,7 +1287,7 @@ function FeaturedButton({ item, active, onClick }) {
         className="featured-sheen"
         style={{
           position: 'absolute', top: 0, bottom: 0, left: '-40%', width: '40%',
-          background: `linear-gradient(100deg, transparent, ${COLORS.featuredText}30, transparent)`,
+          background: `linear-gradient(100deg, transparent, ${card.text}30, transparent)`,
           animation: 'sheen 3.6s ease-in-out infinite',
           pointerEvents: 'none',
         }}
